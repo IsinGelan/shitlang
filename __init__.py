@@ -1,6 +1,6 @@
 
 from .main import (
-    parse_domain,
+    parse_domain_file,
     parse_domain_str,
     get_domain,
     get_problem,

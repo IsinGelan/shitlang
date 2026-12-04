@@ -1,20 +1,26 @@
 
 import hashlib
 from os import path
-from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterable, Iterator, Literal, Optional
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Literal, Optional
 
 from pydantic import BaseModel, ValidatorFunctionWrapHandler, model_validator
 if TYPE_CHECKING:
     from .shit_objs import ShitObject
 
 # ================================
-def find[T](iter: Iterable[T], pred: Callable[[T], bool]) -> Optional[T]:
-    for item in iter:
+def find[T](iterable: Iterable[T], pred: Callable[[T], bool]) -> Optional[T]:
+    """Find element in iterable that fulfills pred and return it, else return None"""
+    for item in iterable:
         if pred(item):
             return item
     return None
 
 def pairs_overlapping[T](it: Iterable[T]) -> Iterator[tuple[T, T]]:
+    """
+    Pairs of elements of successive indices, e.g:\n
+        last(["Paris", "Berlin", "Moscow"]) =
+        ("Paris", "Berlin"), ("Berlin", "Moscow")
+    """
     last = None
     for el in it:
         if last is not None:
@@ -22,6 +28,7 @@ def pairs_overlapping[T](it: Iterable[T]) -> Iterator[tuple[T, T]]:
         last = el
 
 def last[T](it: Iterable[T]) -> T | None:
+    """Last element of an iterable"""
     last_el = None
     for el in it:
         last_el = el
@@ -41,10 +48,12 @@ def split[T](it: Iterable[T], predicate: Callable[[T], bool]) -> tuple[list[T], 
 
 # ================================
 def func_and[T: Callable[..., bool]](*funcs: T) -> T:
+    """Function that is true on an input if **all** funcs are true on that input"""
     def combined(*args, **kwargs) -> bool:
         return all(func(*args, **kwargs) for func in funcs)
     return combined
 def func_or[T: Callable[..., bool]](*funcs: T) -> T:
+    """Function that is true on an input if **any** of funcs is true on that input"""
     def combined(*args, **kwargs) -> bool:
         return any(func(*args, **kwargs) for func in funcs)
     return combined
@@ -55,25 +64,28 @@ position_sorting = {"before": 0, "after": 1}
 Insertion = tuple[InsertionPos, Any, Any] # position, reference node, node to insert
 
 def multi_insert(l: list, *insertions: Insertion) -> None:
-    """do multiple insertions into a list at once, without messing up the indices of the reference nodes"""
+    """do multiple insertions into a list at once,
+    without messing up the indices of the reference nodes"""
     insertions_with_indices = [
         (ins, l.index(ins[1]))
         for ins in insertions]
     sorted_insertions = sorted(
         insertions_with_indices,
         key=lambda ins_ind: (ins_ind[1], position_sorting[ins_ind[0][0]]))
-    
+
     insertions_done = 0
-    for (ref_node_ind, ref_node, new_node), ref_node_ind in sorted_insertions:
+    for (ref_node_ind, _ref_node, new_node), ref_node_ind in sorted_insertions:
         insertion_index = insertions_done + ref_node_ind + (1 if ref_node_ind == "after" else 0)
         l.insert(insertion_index, new_node)
         insertions_done += 1
 
 # ================================
 def dir_here(where: str = __file__) -> str:
+    """the name of the directory of `__file__`"""
     return path.dirname(path.realpath(where))
 
 def static_file_hash(code: str) -> str:
+    """A SHA256 hash independent of Python session"""
     m = hashlib.sha256(code.encode("utf-8"))
     return m.hexdigest()
 
@@ -100,6 +112,7 @@ class LocalNumbers:
         self.highest += 1
         return res
     def all_numbers(self) -> list[int]:
+        """Returns all created numbers"""
         return list(range(self.highest))
 
 # ================================
@@ -143,11 +156,14 @@ def deserializer(distinctor_attr_name: str):
     def decorator(fun: Callable):
         @model_validator(mode="wrap")
         @classmethod
-        def _deserialize_polymorphic(cls: type[BaseModel], value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+        def _deserialize_polymorphic(
+            cls: type[BaseModel],
+            value: Any,
+            handler: ValidatorFunctionWrapHandler) -> Any:
             if not isinstance(value, dict):
                 return handler(value)
             subclass = cls._registry.get(value.get(distinctor_attr_name))
-            if subclass == cls:
+            if subclass is cls:
                 return handler(value)
             if subclass is not None:
                 return subclass.model_validate(value)

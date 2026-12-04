@@ -6,7 +6,7 @@ from typing import Iterator
 from pydantic import BaseModel
 
 from .parser_domain import BASE_TYPE
-from .helpers import LocalNumbers, dir_here, find, split, timed
+from .helpers import dir_here, find, split, timed
 from .shit_objs import (
     Action,
     ComparisonExpr,
@@ -31,11 +31,10 @@ from .prolog_functions import (
     prolog_comp_expr,
     prolog_executable_call,
     prolog_fact,
-    prolog_header,
+    domain_reduction_header,
     prolog_type_def,
     prolog_variable,
-    type_pred_name
-)
+    type_pred_name)
 
 
 HEADER_PATH = dir_here() + "/dom_red_header.pro"
@@ -46,10 +45,12 @@ STD_FACTS_FILE = "domain_facts.pro"
 SUCCESS_INDICATOR = "SUCCESS"
 FAILURE_INDICATOR = "FAILURE"
 
-FAILURE_ELEMENTS = (set(), {"FAILURE"}, set())
+FAILURE_ELEMENTS = (set(), {FAILURE_INDICATOR}, set())
 
 # ================================
 def executable_to_prolog(obj: Action | Method, static_preds: set[str]) -> str:
+    """Converting Action / Method to Prolog.\n
+    `static_preds`: names of static predicates"""
     type_checks = [
         f"{type_pred_name(param.type)}({prolog_variable(param)})"
         for param in obj.params]
@@ -63,7 +64,7 @@ def executable_to_prolog(obj: Action | Method, static_preds: set[str]) -> str:
 
     # Consts need to be defined even if they appear in ignored predicates
     necessary_consts = necessary_consts_for_executable(obj)
-    
+
     subtasks_str = "".join(f"  run({prolog_executable_call(subtask)}),\n" for subtask in subtasks)
 
     neg_precs, pos_precs = split(fact_precs, lambda prec: prec.negated)
@@ -114,12 +115,18 @@ def task_to_prolog(task: Task, methods: list[Method]) -> str:
 
 # ================================
 class ArgMapping(BaseModel):
+    """Mapping for from parameters to the corresponding attribute for a call"""
+
     mapping: dict[Identifier, Identifier]
+
     @classmethod
     def from_params_n_args(cls, params: list[Param], call_args: list[Identifier]):
+        """`params`: Parameters of the callable\n
+        `call_args`: Arguments used in the call to the calllable"""
         return cls(mapping={
             IdentifierParam(name=param.name): arg
             for param, arg in zip(params, call_args)})
+
     def map_to_call_context(self, expr: LogicalExpr) -> LogicalExpr:
         """Map the fact from executable A to how it would look in the context of B (a caller of A)"""
         if isinstance(expr, FactExpr):
@@ -137,6 +144,8 @@ class ArgMapping(BaseModel):
 
 # ================================
 class PrologDomain(BaseModel):
+    """Prolog domain class handling conversion to Prolog"""
+
     domain: DomainFile
     tasks: dict[str, Task] = {}
     methods: dict[str, Method] = {}
@@ -144,6 +153,7 @@ class PrologDomain(BaseModel):
 
     @classmethod
     def from_domain(cls, domain: DomainFile):
+        """construct `PrologDomain` from shitlang `DomainFile` representation"""
         return cls(
             domain=domain,
             tasks={
@@ -174,11 +184,13 @@ class PrologDomain(BaseModel):
         calls: Iterator[tuple[TaskCall, str]] = self.domain.traverse(
             lambda x, p: isinstance(x, TaskCall) and x.task_name == call_name)
         return {
-            (call._origin.parent or print("Call", call))._origin.parent : ArgMapping.from_params_n_args(executable.params, call.args)
+            call._origin.parent._origin.parent:
+                ArgMapping.from_params_n_args(executable.params, call.args)
             for call, _p in calls}
 
     @property
     def executables(self) -> list[Action | Method]:
+        """All actions and methods of the domain"""
         return list(self.actions.values()) + list(self.methods.values())
 
     def move_preconditions_up(self, move_preds: set[str] = None):
@@ -186,11 +198,12 @@ class PrologDomain(BaseModel):
         print(">> Prolog Domain: Moving preconditions up in the task hierarchy...")
         if move_preds is None:
             move_preds = domain_static_preds(self.domain)
+        def movable_prec(prec):
+            return prec.predicate_name in move_preds if isinstance(prec, FactExpr) else True
 
         # queue of executables to check for movements
         check_movements: list[Action | Method] = list(self.actions.values())
 
-        movable_prec = lambda prec: prec.predicate_name in move_preds if isinstance(prec, FactExpr) else True
         # TODO: replace by bottom up multi-source BFS
         while check_movements:
             ex = check_movements.pop(0)
@@ -203,26 +216,44 @@ class PrologDomain(BaseModel):
                 caller.precondition.extend(mapped_precs)
                 check_movements.append(caller)
 
-    def _header(self, domain_fact_filename: str, false_preds: set[str] = set()) -> str:
+    def _header(self, domain_fact_filename: str, false_preds: set[str] = None) -> str:
+        """Header for the file that includes:
+        - general functionalty for domain reduction
+        - information about the particular domain"""
+        if false_preds is None:
+            false_preds = set()
+        # 1. Importing the domain facts
         fact_import = f":- ensure_loaded('{domain_fact_filename}')."
-        header = prolog_header()
-        top_level_signatures = {
+        # 2. General header for domain reduction
+        header = domain_reduction_header()
+        # 3. signatures for all tasks and actions
+        # to register memoization
+        callable_signatures = {
             f"{executable_code_name(tl)}/{len(tl.params)}"
             for tl in self.domain.top_level_elements
             if isinstance(tl, (Action, Task))}
         memoize_directives = "\n".join(
             f":- memoize({signature})."
-            for signature in top_level_signatures)
+            for signature in callable_signatures)
+        # 4. Defining the types of consts using their type predicates
         obj_type_defs = "\n".join(chain.from_iterable(
             prolog_type_def(cons) for cons in self.domain.declared_constants))
+        # 5. Defining the type hierarchy
         type_hierarchy_defs = "\n".join(
             f"type{ty.supertype}(X) :- type{subtype}(X)."
             for ty in self.domain.declared_types for subtype in ty.names
             if ty.supertype != BASE_TYPE)
+        # 6. (Technical) suppressing warnings about type definitions at multiple places
         type_discontiguous_suppression = "\n".join(
             f":- discontiguous({type_pred_name(name)}/1)."
             for ty in self.domain.declared_types for name in ty.names)
-        base_type_defs = "\n".join(f"type{name}(_) :- false." for ty in self.domain.declared_types for name in ty.names)
+        # 7. Default value for type predicates
+        # (so that type predicate exists even for types without objects)
+        base_type_defs = "\n".join(
+            f"type{name}(_) :- false."
+            for ty in self.domain.declared_types for name in ty.names)
+        # 8. Default value for predicates declared to be false
+        # (for testing etc)
         false_pred_signatures = {
             (pred, decl.arity)
             for pred in false_preds
@@ -240,33 +271,48 @@ class PrologDomain(BaseModel):
             + base_type_defs + "\n\n"
             + false_preds_definitions)
 
-    def to_str(self, domain_fact_filename: str, static_preds: set[str], false_preds: set[str] = set()) -> str:
+    def to_str(
+            self,
+            domain_fact_filename: str,
+            static_preds: set[str],
+            false_preds: set[str] = None) -> str:
+        """Prolog representation of the domain"""
+        if false_preds is None: false_preds = set()
+
+        # Grouping together tasks with all of their methods
         task_blocks = [
-            task_to_prolog(task, self._task_methods(task.task_name)) + "\n" + "\n".join(
-                executable_to_prolog(method, static_preds) for method in self._task_methods(task_name)
+            task_to_prolog(task, self._task_methods(task.task_name)) + "\n"
+            + "\n".join(
+                executable_to_prolog(method, static_preds)
+                for method in self._task_methods(task_name)
             )
             for task_name, task in self.tasks.items()
         ]
-        task_str = "\n\n".join(task_blocks)
-        action_str = "\n\n".join(executable_to_prolog(action, static_preds) for action in self.actions.values())
+        blocks_str = "\n\n".join(task_blocks)
+
+        # Afterwards, list all action predicates
+        action_str = "\n\n".join(
+            executable_to_prolog(action, static_preds) for action in self.actions.values())
         return (
             self._header(domain_fact_filename, false_preds) + "\n\n"
-            + task_str + "\n\n"
+            + blocks_str + "\n\n"
             + action_str)
-    
+
     def export_to_prolog(
             self,
             filename: str = STD_PROLOG_EXPORT, *,
             domain_fact_filename: str = STD_FACTS_FILE,
             static_preds: set[str] = None,
-            false_preds: set[str] = set()):
+            false_preds: set[str] = None):
         """Writes the Prolog representation of a DomainFile to a file.\n
         `false_preds`: predicates that are assumed to be false (e.g. if not found in facts)"""
         print(f">> Writing domain {self.domain.domain_name!r} to Prolog file: {filename}")
         if static_preds is None:
             static_preds = domain_static_preds(self.domain)
+        if false_preds is None:
+            false_preds = set()
         prolog_str = self.to_str(domain_fact_filename, static_preds, false_preds)
-        with open(filename, "w") as f:
+        with open(filename, "w", encoding="utf-8") as f:
             f.write(prolog_str)
 
 
@@ -274,7 +320,9 @@ class PrologDomain(BaseModel):
 # get required facts for a goal call (from computation)
 def prolog_output_elements(prolog_output: str) -> tuple[set[str], set[FactExpr], set[str]]:
     """returns {obj_names}, {facts}, {executable_names}"""
-    result_indicator_pos = max(prolog_output.rfind(SUCCESS_INDICATOR), prolog_output.rfind(FAILURE_INDICATOR))
+    result_indicator_pos = max(
+        prolog_output.rfind(SUCCESS_INDICATOR),
+        prolog_output.rfind(FAILURE_INDICATOR))
     if result_indicator_pos == -1:
         print(f"   Output of unexpected format (Expected {SUCCESS_INDICATOR} or {FAILURE_INDICATOR})")
         return FAILURE_ELEMENTS
@@ -306,7 +354,10 @@ def prolog_output_elements(prolog_output: str) -> tuple[set[str], set[FactExpr],
             facts.add(fact)
     return objs, facts, executables
 
-def get_required_facts(goal_call: TaskCall, filename: str = STD_PROLOG_EXPORT)  -> tuple[set[str], set[FactExpr]]:
+def get_required_facts(
+        goal_call: TaskCall,
+        filename: str = STD_PROLOG_EXPORT
+        )  -> tuple[set[str], set[FactExpr]]:
     """Returns the facts needed for the given goal call."""
     print(f">> Running Prolog file {filename!r} to get required predicates for {str(goal_call)!r}")
     goal_call_str = prolog_executable_call(goal_call)
@@ -330,28 +381,29 @@ def get_required_facts(goal_call: TaskCall, filename: str = STD_PROLOG_EXPORT)  
 @timed
 def optimize_domain(
         domain: DomainFile,
-        problem: ProblemFile, *, 
+        problem: ProblemFile, *,
         recompile_pro_domain: bool = True,
         static_preds: set[str] = None,
-        false_preds: set[str] = set()) -> bool:
+        false_preds: set[str] = None) -> bool:
     """Optimizes the domain by removing unused predicates based on the goal call.\n
     returns True if optimization was successful, False otherwise."""
     print(f">> Optimizing domain {domain.domain_name!r} based on problem {problem.problem_name!r}")
 
     if static_preds is None:
         static_preds = domain_static_preds(domain)
+    if false_preds is None:
+        false_preds = set()
     if recompile_pro_domain:
-        # write_domain_to_prolog_file(domain, false_preds=false_preds)
         prolog_domain = PrologDomain.from_domain(domain)
         prolog_domain.move_preconditions_up(move_preds=static_preds)
         prolog_domain.export_to_prolog(static_preds=static_preds, false_preds=false_preds)
-    
+
     res = (req_objs, req_facts, req_execs) = get_required_facts(problem.goal)
     if res == FAILURE_ELEMENTS:
         print("  Domain optimization failed. Keeping original domain.")
         return False
-    
-    print(f"   BEFORE:")
+
+    print("   BEFORE:")
     print(f"   dom.consts: {domain.nr_consts:>4} | dom.facts: {problem.nr_facts:>4} | "
           f"dom.execs: {len(domain.top_level_elements):>4}")
 
@@ -370,8 +422,8 @@ def optimize_domain(
     domain.top_level_elements = [
         tl for tl in domain.top_level_elements
         if (isinstance(tl, (Action, Task, Method)) and executable_repr_name(tl) in req_execs)]
-    
-    print(f"   AFTER:")
+
+    print("   AFTER:")
     print(f"   dom.consts: {domain.nr_consts:>4} | dom.facts: {problem.nr_facts:>4} | "
           f"dom.execs: {len(domain.top_level_elements):>4}")
     return True

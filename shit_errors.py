@@ -49,13 +49,3 @@ class UndeclaredExecutablesError(ShitError):
         exec_strings = [f"{name}/{arity}" for name, arity in predicates]
         self.message = f"Actions / Tasks are not declared:\n  {',\n  '.join(exec_strings)}."
         super().__init__(self.message)
-
-
-def raise_const_undeclared(const_names: list[str]):
-    raise UndeclaredConstsError(const_names)
-
-def raise_type_undeclared(types_names: list[str]):
-    raise UndeclaredTypesError(types_names)
-
-def raise_predicate_undeclared(predicates: list[CallSignature]):
-    raise UndeclaredPredicatesError(predicates)

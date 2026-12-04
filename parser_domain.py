@@ -6,7 +6,6 @@ import pyparsing as pp
 from shitlang.helpers import static_file_hash
 
 BASE_TYPE = "object"
-# if we don't want surrounding brackets
 
 # ================================
 pp.ParserElement.set_default_whitespace_chars(" \t")
@@ -193,9 +192,13 @@ subtasks_sequence = pp.Group(
 
 # ----------------------
 # orderings
-order_group = pp.Group(pp.Suppress("(") + pp.OneOrMore(number) + pp.Suppress(")")).set_name("ordering_index_group")
+order_group = pp.Group(
+    pp.Suppress("(") + pp.OneOrMore(number) + pp.Suppress(")")
+    ).set_name("ordering_index_group")
 order_num = pp.Group(number).set_name("ordering_index")
-order_seq = pp.Group(pp.Suppress("order") + pp.DelimitedList(order_group ^ order_num, delim="<", min=2)).set_name("ordering")
+order_seq = pp.Group(
+    pp.Suppress("order") + pp.DelimitedList(order_group ^ order_num, delim="<", min=2)
+    ).set_name("ordering")
 orderings = pp.Group(
     pp.OneOrMore(order_seq + pp.Suppress("\n"))
     ).set_name("orderings")
@@ -283,8 +286,6 @@ pred_declarations = pp.Group(
 
 # ----------------------
 # top level
-
-
 element_delim = pp.Suppress(pp.Regex(r"[ \t\n]*")).set_name("eol")
 file_header = pp.Group(
     domain_name + element_delim
@@ -293,7 +294,9 @@ file_header = pp.Group(
     + pred_declarations("pred_declarations")
 ).set_fail_action(lambda *_: print("File header expected: domain, types, constants")).set_name("file_header")
 
-shit_element = pp.Group(task("task") ^ method("method") ^ action("action") ^ comment_include("comment")).set_name("statement")
+shit_element = pp.Group(
+    task("task") ^ method("method") ^ action("action") ^ comment_include("comment")
+    ).set_name("statement")
 
 file = pp.Group(
     pp.Opt(element_delim)
@@ -335,7 +338,7 @@ def to_dicts(code: str) -> tuple[dict, FileData]:
         file_data)
 
 def make_parsing_graph(nonterminal: pp.ParserElement = file):
-    with open("parsing_graph.html", "w") as f:
+    with open("parsing_graph.html", "w", encoding="utf-8") as f:
         nonterminal.create_diagram(f)
 
 # ================================

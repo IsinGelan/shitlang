@@ -25,7 +25,7 @@ true_args = (
     pp.Suppress("(")
     + pp.Opt(pp.DelimitedList(arg))
     + pp.Suppress(")")).set_name("true_arguments")
-    
+
 call = pp.Group(
     name("name")
     + args("args")
@@ -83,5 +83,5 @@ file = pp.Group(
 ).ignore(comment_ignore).set_name("file").set_results_name("file")
 
 def to_dicts(inp: str):
+    """Parse Problem file string to pyparsing dict representation"""
     return file.parse_string(inp, parse_all=True).as_dict().get("file", {})
-

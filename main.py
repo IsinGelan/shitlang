@@ -3,7 +3,6 @@ import json
 from os import path
 from typing import Callable, Literal
 
-
 from .helpers import static_file_hash, timed
 from .parser_domain import to_dicts as domain_to_dicts
 from .parser_problem import to_dicts as problem_to_dicts
@@ -58,23 +57,31 @@ FileType = Literal["domain", "problem"]
 
 # ================================
 def save_macro_code_file(code: str, ft: FileType, error: bool = False):
-    path = PATHS[(ft, error)]
-    with open(path, "w", encoding="utf-8") as file:
+    """Save file with applied macro changes, as debug or in case of an error"""
+    pat = PATHS[(ft, error)]
+    with open(pat, "w", encoding="utf-8") as file:
         file.write(code)
 
 # ================================
 def preprocessed_str(
         code: str,
-        macro_funs: list[CodeMacro] = []) -> str:
+        macro_funs: list[CodeMacro] = None) -> str:
+    """Code after applying macro functions"""
+    if macro_funs is None:
+        macro_funs = []
     for macro_fun in macro_funs:
         code = macro_fun(code)
     return code
 
 def needs_recompilation(
         filename: str, *,
-        macro_funs: list[CodeMacro] = [],
+        macro_funs: list[CodeMacro] = None,
         dump_json_filepath: str = DUMP_DOMAIN_PATH
     ) -> bool:
+    """Whether the file needs to be recompiled. Detects changes based on file hash"""
+    if macro_funs is None:
+        macro_funs = []
+
     if not path.exists(dump_json_filepath):
         return True
     with open(dump_json_filepath, "r", encoding="utf-8") as f:
@@ -94,11 +101,13 @@ def needs_recompilation(
 # ================================
 def parse_domain_str(
         code: str, *,
-        macro_funs: list[CodeMacro] = [],
+        macro_funs: list[CodeMacro] = None,
         show_macro_result: bool = False) -> DomainFile:
-    
+    """Tries to parse code into shitlang representation (`DomainFile`).
+    If parser error occurs, the intermediate files are saved."""
+
     code = preprocessed_str(code, macro_funs=macro_funs)
-    
+
     try:
         dicts, file_data = domain_to_dicts(code)
         file = DomainFile.from_dict(dicts, file_data)
@@ -114,10 +123,12 @@ def parse_domain_str(
     return file
 
 @timed
-def parse_domain(
+def parse_domain_file(
         filename: str, *,
-        macro_funs: list[CodeMacro] = [],
+        macro_funs: list[CodeMacro] = None,
         show_macro_result: bool = False) -> DomainFile:
+    """Tries to parse file into shitlang representation (`DomainFile`).
+    If parser error occurs, the intermediate files are saved."""
     with open(filename, "r", encoding="utf-8") as file:
         code = file.read()
     return parse_domain_str(
@@ -128,16 +139,16 @@ def parse_domain(
 def get_domain(
         filename: str, *,
         recompile: bool = False,
-        macro_funs: list[CodeMacro] = [],
+        macro_funs: list[CodeMacro] = None,
         show_macro_result: bool = False,
         dump_json_filepath: str = DUMP_DOMAIN_PATH) -> tuple[DomainFile, bool]:
-    """Get Python representation of the domain. and return whether it was recompiled.\n
+    """Get Python representation of the domain and return whether it was recompiled.\n
     If `recompile`, recompute the domain even if a JSON dump with same hash exists"""
     recompiling = recompile or needs_recompilation(
         filename, macro_funs=macro_funs, dump_json_filepath=dump_json_filepath)
     if recompiling:
         print(f">> Recompiling domain from {filename}...")
-        domain = parse_domain(
+        domain = parse_domain_file(
             filename,
             macro_funs=macro_funs,
             show_macro_result=show_macro_result)
@@ -151,9 +162,12 @@ def get_domain(
 # ================================
 def parse_problem_str(
         code: str, *,
-        macro_funs: list[CodeMacro] = [],
+        macro_funs: list[CodeMacro] = None,
         show_macro_result: bool = False) -> DomainFile:
-
+    """Tries to parse code into shitlang representation (`ProblemFile`).
+    If parser error occurs, the intermediate files are saved."""
+    if macro_funs is None:
+        macro_funs = []
     for macro_fun in macro_funs:
         code = macro_fun(code)
 
@@ -172,10 +186,12 @@ def parse_problem_str(
     return file
 
 @timed
-def parse_problem(
+def parse_problem_file(
         filename: str,
-        macro_funs: list[CodeMacro] = [],
+        macro_funs: list[CodeMacro] = None,
         show_macro_result: bool = False) -> ProblemFile:
+    """Tries to parse file into shitlang representation (`ProblemFile`).
+    If parser error occurs, the intermediate files are saved."""
     with open(filename, "r", encoding="utf-8") as file:
         code = file.read()
     return parse_problem_str(
@@ -186,16 +202,17 @@ def parse_problem(
 def get_problem(
         filename: str, *,
         recompile: bool = False,
-        macro_funs: list[CodeMacro] = [],
+        macro_funs: list[CodeMacro] = None,
         show_macro_result: bool = False,
         dump_json_filepath: str = DUMP_PROBLEM_PATH) -> ProblemFile:
     """Get Python representation of the problem.\n
     If `recompile`, recompute the problem even if a JSON dump with same hash exists"""
+    # TODO: implement problem file dumping
     recompiling = recompile or needs_recompilation(
         filename, macro_funs=macro_funs, dump_json_filepath=dump_json_filepath)
     if recompiling:
         print(f">> Recompiling problem from {filename}...")
-        problem = parse_problem(
+        problem = parse_problem_file(
             filename,
             macro_funs=macro_funs,
             show_macro_result=show_macro_result)
